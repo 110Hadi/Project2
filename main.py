@@ -4,10 +4,8 @@ import network
 import time
 from machine import Pin
 
-try:
-    from device_secrets import WIFI_SSID, WIFI_PASSWORD
-except ImportError:
-    raise RuntimeError("Create device_secrets.py from device_secrets.example.py first")
+WIFI_SSID = 'TECNO SPARK'
+WIFI_PASSWORD = '777777di'
 
 LED = Pin("LED", Pin.OUT)
 LED.off()
@@ -46,6 +44,7 @@ try:
             except Exception as error:
                 print("Clock sync unavailable; server receive time will be used:", error)
             import newMQ2
+            newMQ2.run(WIFI_SSID, WIFI_PASSWORD)
         else:
             try:
                 WLAN.disconnect()

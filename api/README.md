@@ -1,7 +1,5 @@
 # Pico and local API notes
 
-The Pico W firmware is in `../main.py` and `../newMQ2.py`. It uploads MQ-2 samples continuously and sends a filtered load-cell value every 15 seconds.
+The Pico W firmware is in `../main.py` and `../newMQ2.py`. MQ-2 readings upload continuously and load-cell readings upload every 15 seconds.
 
-Before copying firmware to the Pico, create `../device_secrets.py` from `../device_secrets.example.py`. Keep that file private and use the rotated Wi-Fi password and device token.
-
-The local API in this folder reads `DATABASE_URL` and `DEVICE_TOKEN` from environment variables; never paste credentials into source files. `mq2-api/` is the deployed dashboard API.
+Wi-Fi SSID/password are directly in `main.py`. API URL, bearer token, and device ID are directly in `newMQ2.py`. The local API in this folder keeps its database URL and device token directly in `app.py`; `mq2-api/` is the deployed dashboard service.

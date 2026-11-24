@@ -1,6 +1,4 @@
 .env
 **/.env
-device_secrets.py
-offline_readings.jsonl
 __pycache__/
-*.py[cod]
+offline_readings.jsonl
