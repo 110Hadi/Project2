@@ -1,59 +1,62 @@
+"""Connect the Pico W to Wi-Fi, sync its clock, then run the sensor loop."""
 
 import network
 import time
 from machine import Pin
 
+try:
+    from device_secrets import WIFI_SSID, WIFI_PASSWORD
+except ImportError:
+    raise RuntimeError("Create device_secrets.py from device_secrets.example.py first")
+
 LED = Pin("LED", Pin.OUT)
 LED.off()
-
-time.sleep(2)
-WIFI_SSID = 'Error'
-WIFI_PASSWORD = 'rimjhim125'
-
-wlan = network.WLAN(network.STA_IF)
+WLAN = network.WLAN(network.STA_IF)
 
 
-def all_lights_off():
-    LED.off()
-
-
-def disconnect_wifi():
-    all_lights_off()
-    try:
-        wlan.disconnect()
-    except Exception:
-        pass
-    try:
-        wlan.active(False)
-    except Exception:
-        pass
+def blink(times):
+    for _ in range(times):
+        LED.on()
+        time.sleep_ms(100)
+        LED.off()
+        time.sleep_ms(100)
 
 
 def connect_wifi():
-    wlan.active(True)
-    wlan.connect(WIFI_SSID, WIFI_PASSWORD)
+    WLAN.active(True)
+    WLAN.connect(WIFI_SSID, WIFI_PASSWORD)
     print("Connecting to Wi-Fi...")
-    for _ in range(400):
-        if wlan.isconnected():
-            print("Wi-Fi connected:", wlan.ifconfig())
-            for _ in range(4):
-                LED.on()
-                time.sleep_ms(100)
-                LED.off()
-                time.sleep_ms(100)
+    for _ in range(300):
+        if WLAN.isconnected():
+            print("Wi-Fi connected")
+            blink(4)
             return True
         time.sleep_ms(100)
-    print("Wi-Fi connection timed out.")
+    print("Wi-Fi connection timed out")
     return False
+
 
 try:
     while True:
         if connect_wifi():
+            try:
+                import ntptime
+                ntptime.settime()
+                print("Clock synchronized")
+            except Exception as error:
+                print("Clock sync unavailable; server receive time will be used:", error)
             import newMQ2
         else:
-            disconnect_wifi()
+            try:
+                WLAN.disconnect()
+            except Exception:
+                pass
+            WLAN.active(False)
             time.sleep_ms(1000)
-
 finally:
-    # Ctrl+C / IDE Stop par lights off aur Wi-Fi disconnect.
-    disconnect_wifi()
+    LED.off()
+    try:
+        WLAN.disconnect()
+        WLAN.active(False)
+    except Exception:
+        pass

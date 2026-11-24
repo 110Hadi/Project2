@@ -1,10 +1,12 @@
+import os
+
 import psycopg
 from fastapi import FastAPI, Header, HTTPException
 from pydantic import BaseModel, Field
 
 
-DATABASE_URL = 'postgresql://neondb_owner:npg_cpNXR0EOgD4j@ep-misty-meadow-bev3ppdk-pooler.c-9.us-east-2.aws.neon.tech/neondb?sslmode=require&channel_binding=require'
-DEVICE_TOKEN = '8nmWa9S8z62d3Ts3RdDB68MNfjCIxWt8mTcBFCatjtw'
+DATABASE_URL = os.getenv("DATABASE_URL")
+DEVICE_TOKEN = os.getenv("DEVICE_TOKEN")
 
 app = FastAPI(title="MQ-2 readings API", version="1.0.0")
 
