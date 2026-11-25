@@ -24,8 +24,6 @@ SCK.value(0)
 CALIBRATION_FACTOR = 201.75
 POLARITY = -1
 LOAD_CELL_INTERVAL_MS = 15 * 1000
-QUEUE_FILE = "offline_readings.jsonl"
-MAX_QUEUED_READINGS = 200
 
 mq2_sequence = 0
 weight_sequence = 0
@@ -102,53 +100,9 @@ def post(path, data):
         gc.collect()
 
 
-def count_saved():
-    try:
-        with open(QUEUE_FILE, "r") as file:
-            return sum(1 for _ in file)
-    except OSError:
-        return 0
-
-
-pending = count_saved()
-
-
-def save_for_later(path, data):
-    global pending
-    if pending >= MAX_QUEUED_READINGS:
-        print("Offline queue full; newest reading skipped")
-        return
-    with open(QUEUE_FILE, "a") as file:
-        file.write(ujson.dumps({"path": path, "data": data}) + "\n")
-    pending += 1
-
-
 def upload(path, data):
-    # Keep older saved readings ahead of new readings.
-    if pending or not post(path, data):
-        save_for_later(path, data)
-        return False
-    return True
-
-
-def retry_saved_readings():
-    global pending
-    for _ in range(3):
-        try:
-            with open(QUEUE_FILE, "r") as file:
-                lines = file.readlines()
-        except OSError:
-            pending = 0
-            return
-        if not lines:
-            pending = 0
-            return
-        item = ujson.loads(lines[0])
-        if not post(item["path"], item["data"]):
-            return
-        with open(QUEUE_FILE, "w") as file:
-            file.write("".join(lines[1:]))
-        pending = len(lines) - 1
+    # Send this reading now; if Wi-Fi/API is down, this sample is skipped.
+    return post(path, data)
 
 
 def weight_timer_callback(_timer):
@@ -179,9 +133,6 @@ def run(wifi_ssid, wifi_password):
                     WLAN.connect(wifi_ssid, wifi_password)
                 except Exception as error:
                     print("Wi-Fi reconnect error:", error)
-            if WLAN.isconnected() and pending:
-                retry_saved_readings()
-
             # One MQ-2 reading is sent on every pass through this loop.
             mq2_sequence += 1
             mq2_data = {
