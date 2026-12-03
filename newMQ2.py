@@ -210,8 +210,8 @@ def run(wifi_ssid, wifi_password):
                 time.sleep_ms(200)
                 continue
 
-            # Send gross measured weight; the API subtracts the saved empty tare.
-            grams = max(0, (raw - zero) * POLARITY / CALIBRATION_FACTOR)
+            # Send remaining gas weight; the API and graph use this value directly.
+            grams = max(0, ((raw - zero) * POLARITY / CALIBRATION_FACTOR) - cylinder_weight)
             grams = round(grams,3) 
             weight_data = {
                 "weight_grams": grams, "device_id": DEVICE_ID,
