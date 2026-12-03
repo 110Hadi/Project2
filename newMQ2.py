@@ -1,6 +1,5 @@
-"""Continuous MQ-2 upload and load-cell upload every 15 seconds."""
-
-from machine import ADC, Pin, Timer, unique_id
+from machine import ADC, I2C, Pin, Timer, unique_id
+import time
 import gc
 import network
 import os
@@ -8,6 +7,7 @@ import time
 import ujson
 import ubinascii
 import urequests
+import sh1106
 
 # API settings stay here, as before.
 API = 'https://hasnain-gdg7hmhdh7fyc9b4.eastasia-01.azurewebsites.net/api'
@@ -15,24 +15,21 @@ TOKEN = '8nmWa9S8z62d3Ts3RdDB68MNfjCIxWt8mTcBFCatjtw'
 DEVICE_ID = 'pico-mq2-1'
 
 MQ2 = ADC(Pin(26))
+OLED = None
+
 DT = Pin(16, Pin.IN, Pin.PULL_UP)
 SCK = Pin(17, Pin.OUT)
-LED = Pin("LED", Pin.OUT)
+
+LED = Pin(2, Pin.OUT)
+
 WLAN = network.WLAN(network.STA_IF)
 SCK.value(0)
+
+Weight_time_interval_ms = 10000 
 
 CALIBRATION_FACTOR = 201.75
 POLARITY = -1
 LOAD_CELL_INTERVAL_MS = 15 * 1000
-
-mq2_sequence = 0
-weight_sequence = 0
-weight_due = True
-
-try:
-    BOOT_ID = ubinascii.hexlify(unique_id()).decode() + "-" + ubinascii.hexlify(os.urandom(4)).decode()
-except Exception:
-    BOOT_ID = ubinascii.hexlify(unique_id()).decode() + "-" + str(time.ticks_ms())
 
 
 def reading_time():
@@ -40,6 +37,34 @@ def reading_time():
     if time.localtime()[0] < 2024:
         return None
     return time.time() + 946684800  # RP2 MicroPython starts its epoch in 2000.
+
+
+def start_oled():
+    global OLED
+    try:
+        i2c = I2C(0, sda=Pin(0), scl=Pin(1), freq=100000)
+        addresses = i2c.scan()
+        address = 0x3C if 0x3C in addresses else None
+        if address is None:
+            print("OLED not found on GP0/GP1")
+            return
+        OLED = sh1106.SH1106_I2C(128, 64, i2c, addr=address)
+        show_oled("SafeKitchen", "OLED connected", "Sensors starting", "Wi-Fi: starting")
+    except Exception as error:
+        OLED = None
+        print("OLED startup error:", error)
+
+
+def show_oled(line1, line2="", line3="", line4=""):
+    if OLED is None:
+        return
+    try:
+        OLED.fill(0)
+        for row, message in enumerate((line1, line2, line3, line4)):
+            OLED.text(str(message)[:16], 0, row * 16, 1)
+        OLED.show()
+    except Exception as error:
+        print("OLED update error:", error)
 
 
 def read_raw():
@@ -90,7 +115,10 @@ def post(path, data):
                 "Authorization": "Bearer " + TOKEN,
             },
         )
-        return response.status_code in (200, 201)
+        if response.status_code not in (200, 201):
+            print("POST failed", path, "HTTP", response.status_code, response.text[:160])
+            return False
+        return True
     except Exception as error:
         print("Upload error:", error)
         return False
@@ -100,70 +128,110 @@ def post(path, data):
         gc.collect()
 
 
-def upload(path, data):
-    # Send this reading now; if Wi-Fi/API is down, this sample is skipped.
-    return post(path, data)
+def get(path):
+    if not WLAN.isconnected():
+        return None
 
+    response = None
+    try:
+        response = urequests.get(
+            API + path,
+            headers={"Authorization": "Bearer " + TOKEN},
+        )
+        if response.status_code != 200:
+            print("GET failed, HTTP", response.status_code)
+            return None
 
-def weight_timer_callback(_timer):
-    # Interrupt callback only raises a flag. Sensor and network work stays in loop.
-    global weight_due
-    weight_due = True
-
+        data = ujson.loads(response.text)
+        return float(data["empty_weight_grams"])
+    except Exception as error:
+        print("GET error:", error)
+        return None
+    finally:
+        if response is not None:
+            response.close()
+        gc.collect()
 
 def run(wifi_ssid, wifi_password):
-    global mq2_sequence, weight_sequence, weight_due
-    print("Keep the platform empty; zeroing the load cell...")
-    time.sleep(2)
+    start_oled()
+    cylinder_weight = 0
+
+    show_oled("SafeKitchen", "Zeroing scale", "Remove weight", "Please wait...")
     zero = read_average(20)
-    print("Ready: MQ-2 continuous, weight every 15 seconds")
+    time.sleep_ms(1)
 
-    timer = Timer(-1)
-    timer.init(period=LOAD_CELL_INTERVAL_MS, mode=Timer.PERIODIC,
-               callback=weight_timer_callback)
-    last_wifi_retry = time.ticks_ms()
+  
+    show_oled("Getting empty", "Weight", "Wait...", "")
+    cylinder_weight = get("/cylinder-settings")
+    if cylinder_weight is None:
+        show_oled("Tare GET failed", "Retrying...", "Weight upload", "paused")
+    else:
+        show_oled("Empty cylinder", "weight", str(cylinder_weight) +  " grams", "")
+    time.sleep(1)
 
+
+    weight_text = "Weight: waiting"
+    upload_text = "API: waiting"
     try:
         while True:
-            now = time.ticks_ms()
-            if not WLAN.isconnected() and time.ticks_diff(now, last_wifi_retry) >= 5000:
-                last_wifi_retry = now
+            #wifi check before every call
+            if not WLAN.isconnected():
                 try:
                     WLAN.active(True)
                     WLAN.connect(wifi_ssid, wifi_password)
                 except Exception as error:
                     print("Wi-Fi reconnect error:", error)
-            # One MQ-2 reading is sent on every pass through this loop.
-            mq2_sequence += 1
+            
+            #sending mq2 value
             mq2_data = {
                 "value": MQ2.read_u16(), "device_id": DEVICE_ID,
-                "boot_id": BOOT_ID, "sequence": mq2_sequence,
                 "device_time": reading_time(),
             }
-            print("MQ-2:", mq2_data["value"])
-            if upload("/readings", mq2_data):
+
+            upload_text = "gas sending"
+            show_oled("SafeKitchen", "MQ-2: " + str(mq2_data["value"]),weight_text, upload_text)
+
+            if post("/readings", mq2_data):
+                upload_text = "API: gas sent"
                 blink(1)
+            else:
+                upload_text = "API: gas failed" if WLAN.isconnected() else "API: no Wi-Fi"
+            
+            show_oled("SafeKitchen", "MQ-2: " + str(mq2_data["value"]),weight_text, upload_text)
+            time.sleep_ms(200)
+            
+            raw = read_average(10)
+            if cylinder_weight is None:
+                cylinder_weight = get("/cylinder-settings")
+            if cylinder_weight is None:
+                weight_text = "Weight: tare error"
+                upload_text = "API: tare GET failed"
+                show_oled("SafeKitchen", "MQ-2: " + str(mq2_data["value"]), weight_text, upload_text)
+                time.sleep_ms(200)
+                continue
 
-            if weight_due:
-                weight_due = False
-                try:
-                    weight_sequence += 1
-                    raw = read_average(5)
-                    grams = max(0, (raw - zero) * POLARITY / CALIBRATION_FACTOR)
-                    grams = round(grams / 10) * 10  # Ignore gram-level noise.
-                    weight_data = {
-                        "weight_grams": grams, "device_id": DEVICE_ID,
-                        "boot_id": BOOT_ID, "sequence": weight_sequence,
-                        "device_time": reading_time(),
-                    }
-                    print("Load cell:", round(grams / 1000, 2), "kg")
-                    if upload("/load-cell", weight_data):
-                        blink(2)
-                except Exception as error:
-                    print("Load-cell error:", error)
+            # Send gross measured weight; the API subtracts the saved empty tare.
+            grams = max(0, (raw - zero) * POLARITY / CALIBRATION_FACTOR)
+            grams = round(grams,3) 
+            weight_data = {
+                "weight_grams": grams, "device_id": DEVICE_ID,
+                "device_time": reading_time(),
+            }
 
-            time.sleep_ms(10)
+            weight_text = "Weight: " + str(round(grams / 1000, 2)) + " kg"
+            upload_text = "weight sending..."
+            show_oled("SafeKitchen", "MQ-2: " + str(mq2_data["value"]),weight_text, upload_text)
+
+            if post("/load-cell", weight_data):
+                upload_text = "API: weight sent"
+                blink(2)
+            else:
+                upload_text = "API: weight failed" if WLAN.isconnected() else "API: no Wi-Fi"
+
+            show_oled("SafeKitchen", "MQ-2: " + str(mq2_data["value"]),weight_text, upload_text)
+            time.sleep_ms(200)
     finally:
-        timer.deinit()
         SCK.value(0)
         LED.off()
+        show_oled("SafeKitchen", "Device stopped", "Sensors offline")
+
